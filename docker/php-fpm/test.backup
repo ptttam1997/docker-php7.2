@@ -1,0 +1,117 @@
+# Base image
+FROM php:7.2.34-fpm
+
+# Add PHP extension installer script
+COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
+
+# Cập nhật mirrors và cấu hình apt
+RUN sed -i 's|deb.debian.org/debian|archive.debian.org/debian|g' /etc/apt/sources.list \
+    && sed -i 's|security.debian.org/debian-security|archive.debian.org/debian-security|g' /etc/apt/sources.list \
+    && sed -i '/updates/d' /etc/apt/sources.list \
+    && sed -i '/backports/d' /etc/apt/sources.list \
+    && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99no-check-valid-until
+
+# Cài đặt system packages và dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    # System tools
+    git \
+    curl \
+    wget \
+    unzip \
+    nano \
+    htop \
+    tree \
+    mariadb-client \
+    vim \
+    less \
+    gdb-minimal \
+    # Build dependencies
+    build-essential \
+    libssl-dev \
+    zlib1g-dev \
+    libzip-dev \
+    # Image processing
+    libpng-dev \
+    libjpeg-dev \
+    libfreetype6-dev \
+    libwebp-dev \
+    libmagickwand-dev \
+    # Cache và messaging
+    librdkafka-dev \
+    libzstd-dev \
+    liblz4-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Cài đặt PHP extensions
+RUN install-php-extensions \
+    pdo_mysql \
+    zip \
+    opcache \
+    redis-5.3.7 \
+    gd \
+    imagick \
+    mongodb-1.9.0 \
+    rdkafka-4.0.3 \
+    xdebug-2.9.8 \
+    intl \
+    exif
+
+# Install Phalcon
+RUN cd /tmp && \
+    curl -LO https://github.com/phalcon/cphalcon/archive/v3.4.5.tar.gz && \
+    tar xf v3.4.5.tar.gz && \
+    cd cphalcon-3.4.5/build && \
+    ./install && \
+    echo "extension=phalcon.so" > /usr/local/etc/php/conf.d/phalcon.ini && \
+    cd / && rm -rf /tmp/*
+
+# Install Composer from official image
+COPY --from=composer:2.2.18 /usr/bin/composer /usr/local/bin/composer
+
+# Configure Xdebug
+# RUN { \
+#     echo "zend_extension=xdebug.so"; \
+#     echo "xdebug.remote_enable=1"; \
+#     echo "xdebug.remote_autostart=1"; \
+#     echo "xdebug.remote_port=9003"; \
+#     echo "xdebug.idekey=docker"; \
+#     echo "xdebug.remote_host=php-fpm"; \
+#     } > /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
+COPY xdebug.ini /usr/local/etc/php/conf.d/docker-php-ext-xdebug.ini
+# Create necessary directories
+RUN mkdir -p /root/.composer /var/log/php-fpm \
+    && chown www-data:www-data /var/log/php-fpm \
+    && docker-php-source delete \
+    && rm -rf /var/tmp/* /var/lib/apt/lists/*
+
+# Set timezone
+RUN ln -snf /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime && echo "Asia/Ho_Chi_Minh" > /etc/timezone
+
+# Set timezone
+RUN ln -snf /usr/share/zoneinfo/Asia/Ho_Chi_Minh /etc/localtime && \
+    echo "Asia/Ho_Chi_Minh" > /etc/timezone && \
+    dpkg-reconfigure -f noninteractive tzdata
+
+# Thiết lập environment
+ENV COMPOSER_HOME=/root/.composer \
+    PHP_IDE_CONFIG="serverName=local-mp.hasaki.vn" \
+    COMPOSER_ALLOW_SUPERUSER=1 \
+    COMPOSER_NO_INTERACTION=1 \
+    TZ=Asia/Ho_Chi_Minh
+
+# Copy configs
+COPY www.conf /usr/local/etc/php-fpm.d/www.conf
+COPY php.ini /usr/local/etc/php/conf.d/custom.ini
+COPY opcache.ini /usr/local/etc/php/conf.d/opcache.ini
+COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN sed -i 's/\r//' /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+# giữ CMD mặc định của php-fpm nhưng đi qua entrypoint
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+
+WORKDIR /var/www/html
+#
+
+CMD ["php-fpm"]
+# K8s: chỉ cần 9000 (TCP). Không chạy ssh/nginx trong image này — không EXPOSE 22/80/443.
+EXPOSE 9000

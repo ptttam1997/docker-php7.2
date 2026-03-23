@@ -1,0 +1,5 @@
+.git
+**/.git
+*.zip
+**/vendor/
+hasaki-tech-hasaki-marketplace-747ec28ed4c0/vendor/
